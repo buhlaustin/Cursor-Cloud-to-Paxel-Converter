@@ -41,6 +41,13 @@ fi
 [[ -x "$CONVERTER/paxel-upload-with-cloud-agents.sh" ]] \
   || die "Converter install failed: missing $CONVERTER/paxel-upload-with-cloud-agents.sh"
 
+chmod +x "$CONVERTER/scripts/resolve-python.sh" 2>/dev/null || true
+if [[ -x "$CONVERTER/scripts/resolve-python.sh" ]]; then
+  _py="$("$CONVERTER/scripts/resolve-python.sh")" || die "Python required (see resolve-python.sh message)"
+  export PYTHON="$_py"
+  echo "Using Python: $PYTHON"
+fi
+
 if [[ ! -d "$VE/.git" ]]; then
   echo "Cloning VibeEngine (cloud export branch)..."
   git clone --branch "$EXPORT_BRANCH" --single-branch "$VE_REMOTE" "$VE"
