@@ -33,6 +33,16 @@ flowchart LR
     F --> G[Paxel by YC]
 ```
 
+## One command (fresh machine, Git Bash)
+
+Clones this repo, **Novux-Games/VibeEngine** (export branch), **ABTBlog**, **ClassQuip**, and **CBBDynasty** under `~/code`, copies cloud transcript bundles into each project, then runs Paxel upload (cloud + local) for all three. You need **git**, **curl**, **python3**, **bash**, and GitHub access to any **private** remotes (VibeEngine, ClassQuip, CBB).
+
+```bash
+curl -fsSL "https://raw.githubusercontent.com/buhlaustin/Cursor-Cloud-to-Paxel-Converter/main/scripts/run-paxel-all-repos.sh" | bash
+```
+
+Override install root: `PAXEL_CODE_ROOT=/c/dev bash` (before curl, or export in the same shell if you save the script locally).
+
 ## Quick start
 
 ### Prerequisites
