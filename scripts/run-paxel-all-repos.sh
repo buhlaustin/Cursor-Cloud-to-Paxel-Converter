@@ -34,6 +34,7 @@ if [[ ! -d "$CONVERTER/.git" ]]; then
   git clone "$CONVERTER_REMOTE" "$CONVERTER"
 else
   echo "Updating Cursor-Cloud-to-Paxel-Converter..."
+  git -C "$CONVERTER" fetch origin main
   git -C "$CONVERTER" pull --ff-only origin main 2>/dev/null || git -C "$CONVERTER" pull --ff-only 2>/dev/null || true
 fi
 

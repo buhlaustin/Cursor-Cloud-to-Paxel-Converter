@@ -14,7 +14,10 @@ PATCHES: list[tuple[str, str, str]] = [
   local tmpdir="$1"
   local selected_remote="${2:-}"
 
-  # Dependency check""",
+  # Dependency check. jq gates BOTH sources; sqlite3 gates only the legacy
+  # state.vscdb path — the ~/.cursor/projects transcripts are plain JSONL, so
+  # a host without sqlite3 (Windows Git Bash) can still read those.
+  if ! command -v jq &>/dev/null; then""",
         """collect_cursor_sessions() {
   local tmpdir="$1"
   local selected_remote="${2:-}"
@@ -39,36 +42,42 @@ PATCHES: list[tuple[str, str, str]] = [
     fi
   fi
 
-  # Dependency check""",
+  # Dependency check. jq gates BOTH sources; sqlite3 gates only the legacy
+  # state.vscdb path — the ~/.cursor/projects transcripts are plain JSONL, so
+  # a host without sqlite3 (Windows Git Bash) can still read those.
+  if ! command -v jq &>/dev/null; then""",
     ),
     (
         "session_count includes cloud staging imports (project picker)",
         """local session_count=$((claude_count + codex_main_count))
-  # If no Claude/Codex sessions, fold in opencode/Gemini""",
+  # If no Claude/Codex sessions, fold in opencode/Gemini (same helpers + condition as""",
         """local cursor_import_count=0
   if [ -n "${PAXEL_CLOUD_AGENT_CURSOR_DIR:-}" ] && [ -d "$PAXEL_CLOUD_AGENT_CURSOR_DIR" ]; then
     cursor_import_count=$(find "$PAXEL_CLOUD_AGENT_CURSOR_DIR" -maxdepth 2 -path "*/_cursor_*/*.jsonl" 2>/dev/null | wc -l | tr -d ' ')
   fi
   local session_count=$((claude_count + codex_main_count + cursor_import_count))
-  # If no Claude/Codex sessions, fold in opencode/Gemini""",
+  # If no Claude/Codex sessions, fold in opencode/Gemini (same helpers + condition as""",
     ),
     (
         "session_count includes cloud staging imports (single-repo)",
-        """local session_count=$((claude_count + codex_standalone_count + opencode_count + gemini_count + vscode_count))
+        """  local store_count="${PAXEL_STORE_SESSIONS:-0}"
+  local session_count=$((claude_count + codex_standalone_count + opencode_count + gemini_count + vscode_count + antigravity_count + store_count))
 
   if [ "$session_count" -eq 0 ]; then""",
-        """local cursor_import_count=0
+        """  local cursor_import_count=0
   if [ -n "${PAXEL_CLOUD_AGENT_CURSOR_DIR:-}" ] && [ -d "$PAXEL_CLOUD_AGENT_CURSOR_DIR" ]; then
     cursor_import_count=$(find "$PAXEL_CLOUD_AGENT_CURSOR_DIR" -maxdepth 2 -path "*/_cursor_*/*.jsonl" 2>/dev/null | wc -l | tr -d ' ')
   fi
-  local session_count=$((claude_count + codex_standalone_count + opencode_count + gemini_count + vscode_count + cursor_import_count))
+  local store_count="${PAXEL_STORE_SESSIONS:-0}"
+  local session_count=$((claude_count + codex_standalone_count + opencode_count + gemini_count + vscode_count + antigravity_count + store_count + cursor_import_count))
 
   if [ "$session_count" -eq 0 ]; then""",
     ),
     (
         "auto-detect cloud staging without none-match prompt",
-        """elif [ -n "$cwd_remote" ] && remote_has_agent_sessions "$cwd_remote"; then""",
-        """elif [ -n "${PAXEL_CLOUD_AGENT_CURSOR_DIR:-}" ] && [ -d "$PAXEL_CLOUD_AGENT_CURSOR_DIR" ] \\
+        """    elif [ -n "$cwd_remote" ] \\
+      && { [ "${PAXEL_STORE_SESSIONS:-0}" -gt 0 ] || remote_has_agent_sessions "$cwd_remote"; }; then""",
+        """    elif [ -n "${PAXEL_CLOUD_AGENT_CURSOR_DIR:-}" ] && [ -d "$PAXEL_CLOUD_AGENT_CURSOR_DIR" ] \\
       && [ -n "$(find "$PAXEL_CLOUD_AGENT_CURSOR_DIR" -maxdepth 2 -path '*/_cursor_*/*.jsonl' -print -quit 2>/dev/null)" ]; then
       CLAUDE_DIR="$filtered_dir"
       CLAUDE_MOUNT_SCOPE="filtered"
@@ -78,14 +87,20 @@ PATCHES: list[tuple[str, str, str]] = [
         echo '{"version": 1, "directories": {}}' > "${filtered_dir}/_metadata.json"
       fi
       echo "Auto-detected project: ${match_label} (matched Cursor Cloud Agent staging; no Claude Code history here)" >&2
-    elif [ -n "$cwd_remote" ] && remote_has_agent_sessions "$cwd_remote"; then""",
+    elif [ -n "$cwd_remote" ] \\
+      && { [ "${PAXEL_STORE_SESSIONS:-0}" -gt 0 ] || remote_has_agent_sessions "$cwd_remote"; }; then""",
     ),
     (
         "maybe_prescan_cursor_remotes allows cloud staging without local Cursor DB",
-        """  command -v sqlite3 >/dev/null 2>&1 || return 0
+        """  _PAXEL_CURSOR_PRESCAN_DONE=1
+  # jq gates BOTH Cursor sources; sqlite3 gates only the legacy DBs and is
+  # handled inside collect_cursor_sessions — a jq-only host (Windows Git
+  # Bash) still reads the ~/.cursor/projects transcripts, so the presence
+  # floor must see those repos too.
   command -v jq >/dev/null 2>&1 || return 0
-  [ -d "${CURSOR_DIR:-}" ] || [ -f "${CURSOR_GLOBAL_DB:-}" ] || return 0""",
-        """  if [ -n "${PAXEL_CLOUD_AGENT_CURSOR_DIR:-}" ] && [ -d "$PAXEL_CLOUD_AGENT_CURSOR_DIR" ]; then
+  [ -d "${CURSOR_DIR:-}" ] || [ -f "${CURSOR_GLOBAL_DB:-}" ] || [ -d "${CURSOR_PROJECTS_DIR:-}" ] || return 0""",
+        """  _PAXEL_CURSOR_PRESCAN_DONE=1
+  if [ -n "${PAXEL_CLOUD_AGENT_CURSOR_DIR:-}" ] && [ -d "$PAXEL_CLOUD_AGENT_CURSOR_DIR" ]; then
     local set="|" f r rn
     while IFS= read -r f; do
       [ -z "$f" ] && continue
@@ -102,9 +117,12 @@ PATCHES: list[tuple[str, str, str]] = [
     _PAXEL_CURSOR_REMOTES="$set"
     return 0
   fi
-  command -v sqlite3 >/dev/null 2>&1 || return 0
+  # jq gates BOTH Cursor sources; sqlite3 gates only the legacy DBs and is
+  # handled inside collect_cursor_sessions — a jq-only host (Windows Git
+  # Bash) still reads the ~/.cursor/projects transcripts, so the presence
+  # floor must see those repos too.
   command -v jq >/dev/null 2>&1 || return 0
-  [ -d "${CURSOR_DIR:-}" ] || [ -f "${CURSOR_GLOBAL_DB:-}" ] || return 0""",
+  [ -d "${CURSOR_DIR:-}" ] || [ -f "${CURSOR_GLOBAL_DB:-}" ] || [ -d "${CURSOR_PROJECTS_DIR:-}" ] || return 0""",
     ),
     (
         "inject _paxel_should_run_cursor_extraction helper",
@@ -113,22 +131,22 @@ PATCHES: list[tuple[str, str, str]] = [
   if [ -n "${PAXEL_CLOUD_AGENT_CURSOR_DIR:-}" ] && [ -d "$PAXEL_CLOUD_AGENT_CURSOR_DIR" ]; then
     [ -n "$(find "$PAXEL_CLOUD_AGENT_CURSOR_DIR" -maxdepth 2 -path '*/_cursor_*/*.jsonl' -print -quit 2>/dev/null)" ] && return 0
   fi
-  { [ -d "$CURSOR_DIR" ] || [ -f "$CURSOR_GLOBAL_DB" ]; } && command -v sqlite3 &>/dev/null && command -v jq &>/dev/null
+  { [ -d "$CURSOR_DIR" ] || [ -f "$CURSOR_GLOBAL_DB" ] || [ -d "${CURSOR_PROJECTS_DIR:-}" ]; } && command -v jq &>/dev/null
 }
 
 run_docker_analysis() {""",
     ),
     (
         "docker cursor mount gate uses helper",
-        """if { [ -d "$CURSOR_DIR" ] || [ -f "$CURSOR_GLOBAL_DB" ]; } && command -v sqlite3 &>/dev/null && command -v jq &>/dev/null; then""",
-        """if _paxel_should_run_cursor_extraction; then""",
+        """  if { [ -d "$CURSOR_DIR" ] || [ -f "$CURSOR_GLOBAL_DB" ] || [ -d "${CURSOR_PROJECTS_DIR:-}" ]; } && command -v jq &>/dev/null; then""",
+        """  if _paxel_should_run_cursor_extraction; then""",
     ),
     (
         "missing-tools hint only when not using cloud staging",
-        """  if { [ -d "$CURSOR_DIR" ] || [ -f "$CURSOR_GLOBAL_DB" ]; } \\
-     && { ! command -v sqlite3 >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; }; then""",
-        """  if { [ -d "$CURSOR_DIR" ] || [ -f "$CURSOR_GLOBAL_DB" ]; } \\
-     && { ! command -v sqlite3 >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; } \\
+        """  if { [ -d "$CURSOR_DIR" ] || [ -f "$CURSOR_GLOBAL_DB" ] || [ -d "${CURSOR_PROJECTS_DIR:-}" ]; } \\
+     && ! command -v jq >/dev/null 2>&1; then""",
+        """  if { [ -d "$CURSOR_DIR" ] || [ -f "$CURSOR_GLOBAL_DB" ] || [ -d "${CURSOR_PROJECTS_DIR:-}" ]; } \\
+     && ! command -v jq >/dev/null 2>&1 \\
      && { [ -z "${PAXEL_CLOUD_AGENT_CURSOR_DIR:-}" ] || [ ! -d "$PAXEL_CLOUD_AGENT_CURSOR_DIR" ] || [ -z "$(find "$PAXEL_CLOUD_AGENT_CURSOR_DIR" -maxdepth 2 -path '*/_cursor_*/*.jsonl' -print -quit 2>/dev/null)" ]; }; then""",
     ),
 ]
