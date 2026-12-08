@@ -98,7 +98,7 @@ export PAXEL_CLOUD_AGENT_CURSOR_DIR=~/.paxel/cloud-agent-cursor-staging
 
 ## Step 3: Verify in Paxel
 
-After upload completes, open [Paxel](https://paxel.ycombinator.com) and confirm your Cloud Agent sessions appear alongside any local Cursor/Claude/Codex history for the same repository.
+After upload completes, open [Paxel](https://paxel.ycombinator.com) and confirm your Cloud Agent sessions appear for the same repository. When cloud sessions are staged, the patched uploader uses them and skips local desktop Cursor history in that run, so the cloud sessions replace your desktop Cursor sessions rather than appearing alongside them. Local Claude Code and Codex history is not affected by this skip.
 
 Sessions are tagged with `cloud_agent_name` in the JSONL metadata so you can distinguish Cloud Agent runs from desktop Cursor sessions.
 
