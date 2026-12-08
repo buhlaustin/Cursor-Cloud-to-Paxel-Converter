@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Refresh cloud-agent-transcripts-export.zip in a project repo and commit it.
+# Refresh cloud-agent-transcripts-export.zip in a project repo.
 #
-# Shell workflow for repos that keep the export zip in git (e.g. Austin Buhl):
-#   ./refresh-repo-export.sh /path/to/Austin-Buhl
-#   ./refresh-repo-export.sh /path/to/Austin-Buhl --push
+# Committing an export is off unless you pass
+# --i-understand-exports-may-contain-secrets. Exports can contain secrets
+# even after the converter's best-effort redaction, because this script zips
+# the export itself.
+#
+#   ./refresh-repo-export.sh /path/to/<your-project> --no-commit
+#   ./refresh-repo-export.sh /path/to/<your-project> --i-understand-exports-may-contain-secrets
 #
 # If the export directory is missing but the zip exists, the zip is extracted first.
 set -Eeuo pipefail
@@ -21,6 +25,8 @@ Options:
   --commit-msg MSG  Git commit message (default: chore: refresh cloud agent transcript export)
   --push            Push the commit to origin after committing
   --no-commit       Refresh zip only; do not git commit
+  --i-understand-exports-may-contain-secrets
+                    Required in order to git commit or push the export zip
   -h, --help        Show this help
 EOF
 }
@@ -39,12 +45,15 @@ if [ ! -d "$PROJECT_DIR" ]; then
 fi
 
 CONVERTER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=SCRIPTDIR/scripts/python-env.sh
+source "$CONVERTER_DIR/scripts/python-env.sh"
 EXPORT_DIR="$PROJECT_DIR/cloud-agent-transcripts-export"
 ZIP_PATH="$PROJECT_DIR/cloud-agent-transcripts-export.zip"
 FROM_ZIP=""
 DO_UNZIP=0
 DO_COMMIT=1
 DO_PUSH=0
+UNDERSTAND_EXPORTS=0
 COMMIT_MSG="chore: refresh cloud agent transcript export"
 
 while [ "$#" -gt 0 ]; do
@@ -69,6 +78,10 @@ while [ "$#" -gt 0 ]; do
       DO_COMMIT=0
       shift
       ;;
+    --i-understand-exports-may-contain-secrets)
+      UNDERSTAND_EXPORTS=1
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -80,15 +93,6 @@ while [ "$#" -gt 0 ]; do
       ;;
   esac
 done
-
-if command -v python3 >/dev/null 2>&1; then
-  PYTHON=python3
-elif command -v python >/dev/null 2>&1; then
-  PYTHON=python
-else
-  echo "python3 or python is required" >&2
-  exit 1
-fi
 
 unzip_into_export() {
   local archive="$1"
@@ -123,12 +127,18 @@ EOF
 fi
 
 echo "Refreshing repo export zip..."
-"$PYTHON" "$CONVERTER_DIR/merge-cloud-agent-export.py" \
+run_python "$CONVERTER_DIR/merge-cloud-agent-export.py" \
   --dest "$EXPORT_DIR" \
   --zip-only
 
 if [ "$DO_COMMIT" -eq 0 ]; then
   exit 0
+fi
+
+if [ "$UNDERSTAND_EXPORTS" -ne 1 ]; then
+  echo "Refusing to commit transcript exports. They may contain secrets." >&2
+  echo "Pass --i-understand-exports-may-contain-secrets to commit anyway." >&2
+  exit 1
 fi
 
 if ! git -C "$PROJECT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then

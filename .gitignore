@@ -1,4 +1,16 @@
 cloud-agent-transcripts-export/
 cloud-agent-transcripts-export.zip
 .paxel/
+**/.paxel/
+.paxel/**/*.jsonl
+**/.paxel/**/*.jsonl
 __pycache__/
+*.pyc
+examples/**/cloud-agent-transcripts-export*/
+tests/output/
+tests/_tmp/
+.pytest_cache/
+
+# Synthetic fixtures under tests/fixtures are tracked on purpose.
+!tests/fixtures/
+!tests/fixtures/**

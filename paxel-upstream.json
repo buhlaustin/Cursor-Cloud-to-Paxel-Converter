@@ -1,0 +1,8 @@
+{
+  "url": "https://paxel.ycombinator.com/upload.sh",
+  "version": "0.3.102.4",
+  "sha256": "765ce15ca54bca3af73dbfb3ad319f1c20d421895a93878bd0771a6fc7cd4f68",
+  "retrieved": "2026-12-08",
+  "redistribution": "not-vendored",
+  "notes": "Re-downloaded and hashed on 2026-12-08. PAXEL_SCRIPT_VERSION matched 0.3.102.4 and sha256 matched this file. upload.sh has no SPDX header. https://paxel.ycombinator.com/upload.sh.LICENSE returns the script itself, not a license. Paxel Terms of Use cover the service, not redistribution of upload.sh. The pinned script is not vendored; tests download it and skip when the checksum differs."
+}

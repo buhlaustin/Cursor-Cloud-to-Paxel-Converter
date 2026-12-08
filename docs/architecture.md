@@ -4,148 +4,155 @@ How the Cursor Cloud to Paxel bridge works end to end.
 
 ## Problem
 
-Paxel ingests AI coding session transcripts to help YC founders reflect on how they build. Its official `upload.sh` collects sessions from:
+Paxel ingests AI coding session transcripts to help Y Combinator founders reflect on how they build. Its official `upload.sh` collects sessions from local tools:
 
 | Source | Location |
 |--------|----------|
 | Claude Code | `~/.claude/` |
 | Codex | `~/.codex/` |
-| Desktop Cursor | `workspaceStorage` SQLite DB |
-| OpenCode, Gemini, VS Code | Various local paths |
+| Desktop Cursor | `workspaceStorage` and `~/.cursor/projects` |
+| OpenCode, Gemini, VS Code, Antigravity | Various local paths |
 
-Cursor **Cloud Agents** run in remote pods. Their transcripts live in Cursor's cloud infrastructure, not on your machine. This converter closes that gap.
+Cursor Cloud Agents run in remote pods. Their transcripts are not in those local directories. This converter closes that gap for the export formats below.
 
 ## Pipeline overview
 
 ```mermaid
 flowchart LR
-    A[Cloud Agent transcripts] --> B[MCP batch-fetch]
+    A[Cloud Agent transcripts] --> B[MCP batch-fetch or JSONL files]
     B --> C[merge-cloud-agent-export.py]
     C --> D[Project export]
     D --> E[convert-cloud-agent-transcripts-to-paxel.py]
     E --> F[Staging JSONL]
-    G[Paxel upload.sh] --> H[patch-paxel-for-cloud-agents.py]
+    G[Pinned Paxel upload.sh] --> H[patch-paxel-for-cloud-agents.py]
     H --> I[Patched upload.sh]
     F --> I
     I --> J[Paxel Docker analysis]
     J --> K[Paxel by YC]
 ```
 
-Or use `automate-bridge.sh` to run the merge → convert → patch → upload flow in one command.
+`automate-bridge.sh` runs merge, then `paxel-upload-with-cloud-agents.sh` (convert, secret scan, patch, upload). `--dry-run` stops before the patched uploader runs.
 
-## Components
+## Export formats
 
-### 1. Converter (`convert-cloud-agent-transcripts-to-paxel.py`)
+The converter keeps the original object parser and adds JSONL as a second input.
 
-Reads the export layout (`index.json` + per-agent `transcript.json`) and writes Paxel-compatible Cursor JSONL files.
+| Layout | Shape |
+|--------|--------|
+| Documented object | `index.json` plus `bc-<id>/transcript.json`, a JSON object with a `messages` array |
+| Flat JSONL | `bc-<id>.jsonl` in the export directory, one message per line |
+| JSONL in an agent directory | `bc-<id>/*.jsonl` or `transcript.jsonl` |
 
-**Key behaviors:**
+`transcript.json` is parsed with `json.loads` first. A file that is one JSON document, including the pretty-printed object layout, stays on that path. `Extra data` (a second JSON value) is read as JSONL. If `index.json` is missing, the agent list is derived from `bc-*` files and directories. An empty `index.json` is still an error.
 
-- Resolves git remote from `origin` (or `--git-remote` override), normalizing SSH URLs to HTTPS
-- Groups sessions into a bucket directory: `_cursor_<projectName>_<hash6>/`
-- Embeds `_cursor_meta` on the first JSONL line with `composerId`, `workspace`, `git_remote`, `agent_type`, and `cloud_agent_name`
-- Maps Cloud Agent tool names to Paxel's Cursor names (see [Reference](reference.md))
-- Remaps tool input fields (e.g. `target_file` → `file_path`, `command` → `cmd`)
-- Truncates tool results to 4000 characters
-- Writes `_metadata.json` and `manifest.json` for staging bookkeeping
+### What batch-fetch writes today
 
-### 2. Patcher (`patch-paxel-for-cloud-agents.py`)
+Checked on 2026-12-08 with Cursor Cloud `batch-fetch-details` (`includeTranscripts: true`) for one agent:
 
-Downloads Paxel's `upload.sh` is fetched fresh on each run. The patcher applies seven in-place edits so Paxel recognizes cloud staging:
+- Directory: `/tmp/cursor/cloud-agent-transcripts/<utc-timestamp>-<suffix>/`
+- `index.json` is `{"agents":[...]}`. Each agent includes `bcId`, `name`, `repoUrl`, `status`, and `createdAtMs` (milliseconds). There is no `createdAt` string on that payload.
+- `bc-<id>/transcript.json` is one JSON object, `{"messages":[...]}`, not JSONL.
+- Messages use `role` `user`, `assistant`, or `tool`.
+- User and assistant messages observed that day had `text` and/or `thinking` strings, plus `started_at_ms`, `completed_at_ms`, and `timestamp_ms`.
+- Assistant `tool_calls` carry `tool_name`, `tool_call_id`, and usually `tool_args`.
+- Tool messages carry `tool_result.value` (`contents`, `output`, `result`, or sometimes only `internal`).
+
+The on-disk `bc-<id>.jsonl` layout (one message per line, user and assistant lines often without timestamps) is supported in addition to this object layout. It does not replace it.
+
+## Converter
+
+`convert-cloud-agent-transcripts-to-paxel.py`:
+
+- Resolves the git remote from `origin` or `--git-remote`, turns `git@host:path` into `https://host/path`, strips a trailing `.git`, and strips userinfo from HTTPS URLs.
+- Writes a bucket `_cursor_<projectName>_<hash6>/`.
+- Puts `_cursor_meta` on the first JSONL line (`composerId`, `workspace`, `git_remote`, `agent_type`, `cloud_agent_name`).
+- Maps tool names and remaps `target_file` / `path` to `file_path`, `relativeWorkspacePath` to `file_path`, and copies Bash `command` to `cmd`.
+- Truncates tool results to 4000 characters. String fields `output`, `contents`, `result`, `text`, `content`, then `diff` are preferred over a JSON dump. A value that is only `internal` becomes `[internal]`, or the diff inside that object when it has one.
+- Assistant `text` is unchanged when it is already a string. A `content` array of `{type:"text"}` is used only when `text` is missing.
+- Redacts the strings written into each JSONL line. See [Privacy](#privacy-and-secrets).
+- Refuses to delete an output directory unless it is empty or contains only staging files (`_cursor_*` JSONL, `_metadata.json`, `manifest.json`, `.paxel-bridge-staging`).
+
+### Timestamps
+
+When a message has `started_at_ms`, that value is used, then `completed_at_ms`, then `created_at_ms`. `timestamp_ms` is used only if those are absent. That keeps exports which already have timestamps on the same clock as before.
+
+Missing timestamps are filled from the nearest message that has one (the closer neighbor, previous when the distance ties), then `createdAtMs` or `createdAt` on the agent, then the transcript file's mtime. The converter does not call `datetime.now`.
+
+## Patcher
+
+`paxel-upload-with-cloud-agents.sh` downloads `upload.sh` to a temp file and compares `PAXEL_SCRIPT_VERSION` and the sha256 with [`paxel-upstream.json`](../paxel-upstream.json). A mismatch prints both versions and both hashes. The eight patches are still attempted. If an anchor is missing, the patcher exits before the uploader runs:
+
+```text
+Paxel upload.sh <found version> changed; patch '<label>' no longer matches. Nothing was uploaded. Please open an issue.
+```
+
+There is no switch to upload past a missing anchor.
+
+The eight edits are:
 
 | # | Patch | Purpose |
 |---|-------|---------|
 | 1 | `collect_cursor_sessions()` | Copies JSONL from `PAXEL_CLOUD_AGENT_CURSOR_DIR` into Paxel's temp session dir |
-| 2 | `session_count` (project picker) | Includes cloud import count so Paxel doesn't think there are zero sessions |
-| 3 | `session_count` (single-repo) | Same for single-repo auto-detect path |
-| 4 | Auto-detect | Skips "none match" prompt when cloud staging has sessions |
-| 5 | `maybe_prescan_cursor_remotes` | Reads git remotes from staging JSONL metadata (no local Cursor DB needed) |
+| 2 | `session_count` (project picker) | Includes the cloud import count |
+| 3 | `session_count` (single-repo) | Same for the single-repo path |
+| 4 | Auto-detect | Skips the "none match" prompt when cloud staging has sessions |
+| 5 | `maybe_prescan_cursor_remotes` | Reads git remotes from staging JSONL |
 | 6 | `_paxel_should_run_cursor_extraction()` | Helper injected before `run_docker_analysis()` |
-| 7 | Docker cursor mount gate | Uses the helper — cloud imports don't require `jq`/`sqlite3` |
+| 7 | Docker cursor mount gate | Uses the helper |
 | 8 | Missing-tools hint | Suppressed when cloud staging is in use |
 
-Patches are idempotent: re-running skips already-applied edits.
+Re-running the patcher is idempotent. Each replacement has a marker that is checked **before** the original anchor. When the marker is already present, that edit is reported as `skip (already applied)` even though the anchor text is gone. A fresh `upload.sh` still needs every anchor. The replacement text itself is the set that produced the published reports.
 
-### 3. Merger (`merge-cloud-agent-export.py`)
+### Local Cursor sessions
 
-Merges MCP `batch-fetch-details` output into a persistent project export:
+These patches do **not** merge cloud staging with desktop Cursor sessions.
 
-- Auto-detects the latest `/tmp/cursor/cloud-agent-transcripts/<datetime-id>/` directory
-- Skips agents already in `index.json` (use `--force` to overwrite)
-- Optionally refreshes `cloud-agent-transcripts-export.zip`
+- Patch 1 copies cloud JSONL and, when `cloud_count` is greater than zero, `return`s before the local `state.vscdb` and `~/.cursor/projects` extraction.
+- Patch 5 reads remotes from the staging directory and `return`s before the local Cursor prescan whenever that directory exists.
 
-### 4. Automation (`automate-bridge.sh`)
+Cloud sessions are therefore substituted for local Cursor sessions on that run, not added to them. Changing that return would change which sessions the published upload path sends to Paxel, so the replacements are left as they are. A test locks the early `return 0`.
 
-One-command orchestration:
+The upstream script is not vendored. `upload.sh` has no SPDX header, `https://paxel.ycombinator.com/upload.sh.LICENSE` returns the script itself, and the Paxel terms cover the service rather than redistribution of the file. CI downloads the pinned script and skips the apply-and-reapply test if the checksum differs.
 
-1. Merge latest MCP export → `<project>/cloud-agent-transcripts-export`
-2. Delegate to `paxel-upload-with-cloud-agents.sh` for convert + patch + upload
+## Merger
 
-### 5. Wrapper (`paxel-upload-with-cloud-agents.sh`)
+`merge-cloud-agent-export.py` copies MCP `batch-fetch-details` output into a project export.
 
-Orchestrates convert + upload (no MCP sync):
+- It finds the latest `/tmp/cursor/cloud-agent-transcripts/<datetime-id>/` directory when `--source` is omitted.
+- Agents already in `index.json` are skipped unless `--force`.
+- `--force` counts those agents as updated. The previous check compared a bc id string with a list of agent dicts, so every forced agent was reported as added.
+- By default each agent directory receives `transcript.json` or `transcript.jsonl`, plus `index.json` when that file is inside the agent directory. `setup.log` and diff files are not copied unless `--include-extra-files` is set.
+- `--zip` and `--zip-only` scan the export for secret patterns before writing the zip, and print counts only.
 
-1. Resolve export directory
-2. Run converter → staging
-3. Download + patch Paxel upload script
-4. Export `PAXEL_CLOUD_AGENT_CURSOR_DIR`
-5. `cd` to project and run patched upload
+## Privacy and secrets
 
-## Data flow
+Redaction runs on every string written into staging JSONL. The patterns and the `[REDACTED:<kind>]` form are listed in the [README](../README.md#privacy-and-secrets). It is best-effort. It will miss secrets that do not match those shapes, and it will sometimes redact a lookalike.
 
-```text
-Cloud export                          Paxel staging
-─────────────                         ─────────────
-index.json                    →       manifest.json
-  agents[].bcId                         _metadata.json
-  agents[].name
-                                      _cursor_myapp_a1b2c3/
-bc-abc123/transcript.json     →         bc-abc123.jsonl
-  messages[]                              line 1: {_cursor_meta: ...}
-  role: user|assistant|tool               line 2+: user/assistant/tool_result
-```
+The upload wrapper scans the staging directory before it runs the patched uploader. Counts are printed by kind and file. Secret values are not printed. A non-empty scan requires `--yes` or `PAXEL_BRIDGE_ASSUME_REDACTED=1` unless you are on a TTY and confirm. `--dry-run` still scans, and it does not upload.
 
-## JSONL message format
+Committing an export is refused unless `--i-understand-exports-may-contain-secrets` is passed. The scan runs before the zip is written.
 
-Each line is a JSON object. The first line includes `_cursor_meta`:
-
-```json
-{
-  "type": "user",
-  "message": {"role": "user", "content": "Fix the bug"},
-  "timestamp": "2026-07-14T01:00:00Z",
-  "_cursor_meta": {
-    "composerId": "bc-abc123",
-    "workspace": "/path/to/project",
-    "git_remote": "https://github.com/org/repo",
-    "agent_type": "cursor",
-    "cloud_agent_name": "Fix login bug"
-  }
-}
-```
-
-Assistant messages may include `thinking` blocks and `tool_use` entries. Tool results appear as `user` messages with `tool_result` content.
+Paxel's [data-handling page](https://paxel.ycombinator.com/data-handling) says transcript excerpts are sent to LLM providers (Anthropic Claude and OpenAI GPT, through a YC proxy) for scoring and narrative analysis, and that excerpts are embedded with Google.
 
 ## Git remote matching
 
 Paxel groups sessions by git remote. The converter:
 
-1. Runs `git remote get-url origin` in the workspace
-2. Normalizes SSH (`git@github.com:org/repo.git`) → HTTPS (`https://github.com/org/repo`)
-3. Strips `.git` suffix
-4. Embeds the result in every session's `_cursor_meta.git_remote`
-
-When you upload from the same repo, Paxel auto-detects the project even without local Cursor history.
+1. Runs `git remote get-url origin` in the workspace, unless `--git-remote` is set.
+2. Normalizes SSH (`git@github.com:org/repo.git`) to HTTPS (`https://github.com/org/repo`).
+3. Strips `user:password@` from HTTPS URLs.
+4. Strips a trailing `.git`.
+5. Stores the result in `_cursor_meta.git_remote` and `_metadata.json`.
 
 ## Security notes
 
-- The patcher modifies a **downloaded copy** of `upload.sh` in `/tmp` — your system is not permanently altered
-- Transcripts may contain secrets, API keys, or proprietary code — treat exports accordingly
-- `YC_TOKEN` is passed to Paxel's upload script; don't commit it
+- The patcher edits a temp copy of `upload.sh`. It does not replace a script already on your `PATH`.
+- Do not commit `YC_TOKEN` or transcript exports.
+- The output directory wipe is limited to directories that already look like this bridge's staging.
 
 ## Limitations
 
-- **Unofficial** — not endorsed by Cursor or YC; Paxel's `upload.sh` format may change and break patches
-- **No incremental conversion** — each upload re-converts all agents in the export (merge is incremental)
-- **Tool name coverage** — unknown tool names pass through unchanged; see [Reference](reference.md) for the mapping table
-- **Transcript fidelity** — thinking blocks and tool results are preserved, but Paxel's analysis may weight them differently than native Cursor sessions
+- **Unofficial.** Paxel can ship an `upload.sh` whose anchors no longer match. The pin file records the last verified version.
+- **Cloud staging replaces local Cursor collection** when the staging directory has sessions. See above.
+- **No incremental conversion.** Merge is incremental. Conversion rewrites staging from the export on each run.
+- **Unknown tool names** pass through unchanged.

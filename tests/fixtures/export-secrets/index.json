@@ -1,0 +1,9 @@
+{
+  "agents": [
+    {
+      "bcId": "bc-secret-session",
+      "name": "Secret fixture",
+      "createdAtMs": 1711929600000
+    }
+  ]
+}

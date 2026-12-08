@@ -28,6 +28,7 @@ CLI options, environment variables, output formats, and tool name mapping.
 | `--zip` | Refresh `cloud-agent-transcripts-export.zip` after merge or before upload |
 | `--commit-export` | Git commit the refreshed zip in the project repo |
 | `--push-export` | Push after `--commit-export` |
+| `--i-understand-exports-may-contain-secrets` | Required with `--commit-export` or `--push-export` |
 | `--since DURATION` | Paxel upload window (default: `2m`) |
 
 ## `merge-cloud-agent-export.py`
@@ -45,9 +46,10 @@ python3 merge-cloud-agent-export.py \
 |------|---------|-------------|
 | `--source` | Latest `/tmp/cursor/cloud-agent-transcripts/*` | MCP `batch-fetch-details` output directory |
 | `--dest` | `cloud-agent-transcripts-export` | Persistent project export directory |
-| `--force` | off | Overwrite agents already present in `--dest` |
-| `--zip` | off | Write `<dest>.zip` after merge |
-| `--zip-only` | — | Only refresh `<dest>.zip` from existing export |
+| `--force` | off | Overwrite agents already present in `--dest` (counted as updated) |
+| `--include-extra-files` | off | Copy logs and diffs. Default copies `transcript.json` / `transcript.jsonl` and `index.json` only |
+| `--zip` | off | Scan the export, then write `<dest>.zip` |
+| `--zip-only` | — | Scan, then refresh `<dest>.zip` from the existing export |
 | `--list-missing` | — | Print bc_ids not yet in `--dest`, then exit |
 
 **Exit codes:** `0` success, `1` error (missing source, bad JSON).
@@ -65,6 +67,7 @@ python3 merge-cloud-agent-export.py \
 | `--commit-msg MSG` | Git commit message |
 | `--push` | Push after commit |
 | `--no-commit` | Refresh zip only |
+| `--i-understand-exports-may-contain-secrets` | Required before a commit or push |
 
 ## `convert-cloud-agent-transcripts-to-paxel.py`
 
@@ -78,7 +81,7 @@ python3 convert-cloud-agent-transcripts-to-paxel.py \
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--export-dir` | `cloud-agent-transcripts-export` | Directory with `index.json` and `bc-*/transcript.json` |
+| `--export-dir` | `cloud-agent-transcripts-export` | Object export (`index.json` + `bc-*/transcript.json`) or `bc-*.jsonl` |
 | `--output-dir` | `~/.paxel/cloud-agent-cursor-staging` | Paxel staging directory (cleared on each run) |
 | `--workspace` | *(required)* | Absolute path to the project workspace |
 | `--git-remote` | `origin` URL | Optional git remote override |
@@ -91,7 +94,7 @@ python3 convert-cloud-agent-transcripts-to-paxel.py \
 python3 patch-paxel-for-cloud-agents.py /path/to/upload.sh
 ```
 
-Applies eight in-place patches (seven functional areas; `session_count` is patched in two code paths). Prints each applied patch or `skip (already applied): ...` for idempotent re-runs.
+Applies eight in-place patches. A second run prints `skip (already applied): ...` for each edit whose marker is already in the file, including when the original anchor text is gone. A missing anchor exits with `Paxel upload.sh <version> changed; patch '<label>' no longer matches. Nothing was uploaded. Please open an issue.`
 
 **Exit codes:** `0` success, `1` error (file not found, anchor not found).
 
@@ -105,6 +108,8 @@ Applies eight in-place patches (seven functional areas; `session_count` is patch
 |----------|-------------|
 | `/path/to/project` | Project workspace (required) |
 | `--since` | Passed to Paxel upload (e.g. `2m`, `7d`, `all`) |
+| `--dry-run` | Convert, scan, and patch, then stop before upload |
+| `--yes` | Continue when the secret scan is non-empty |
 
 ## Environment variables
 
@@ -114,6 +119,7 @@ Applies eight in-place patches (seven functional areas; `session_count` is patch
 | `EXPORT_DIR` | *(see resolution order)* | Override transcript export directory |
 | `PAXEL_CLOUD_AGENT_CURSOR_DIR` | `~/.paxel/cloud-agent-cursor-staging` | Staging output; read by patched Paxel upload |
 | `YC_TOKEN` | *(unset)* | Paxel API token (optional; browser auth works) |
+| `PAXEL_BRIDGE_ASSUME_REDACTED` | *(unset)* | Set to `1` to skip the redaction confirmation |
 
 ### Export directory resolution
 
@@ -190,7 +196,7 @@ Unmapped names pass through unchanged.
 
 ## Requirements
 
-- Python 3.8+
+- Python 3.9+
 - `curl`, `bash`
 - Docker (for Paxel analysis)
 - Exported Cloud Agent transcripts

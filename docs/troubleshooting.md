@@ -47,19 +47,39 @@ Conversion ran but no sessions were written.
 
 **Fix:** Open `transcript.json` and verify it contains `messages` with `user`, `assistant`, or `tool` roles.
 
-### `Conversion failed: ... JSONDecodeError`
+### `Conversion failed: ... JSONDecodeError` or `Extra data`
 
-A transcript or index file is not valid JSON.
+A transcript or index file is not valid JSON. `Extra data: line 2 column 1` means the file is JSONL (one object per line), which the converter now reads. If you still see that error, a line in the JSONL file is not valid JSON.
 
-**Fix:** Validate JSON with `python3 -m json.tool <file>` and fix syntax errors.
+**Fix:** For a single JSON document, validate with `python3 -m json.tool <file>`. For JSONL, check each line.
+
+### `Refusing to clear ... not empty Paxel bridge staging`
+
+`--output-dir` already contains files that are not `_cursor_*` JSONL, `_metadata.json`, `manifest.json`, or `.paxel-bridge-staging`. The converter will not delete that directory.
+
+**Fix:** Pass a dedicated `--output-dir`, or remove the unrelated files yourself.
+
+### `Refusing to upload without confirmation`
+
+The secret scan found redaction markers or raw secret patterns, and the run is non-interactive.
+
+**Fix:** Read the scan summary (it has counts, not secret values). Re-run with `--yes` or `PAXEL_BRIDGE_ASSUME_REDACTED=1` if you still want to upload. `--dry-run` stops without uploading.
+
+### `Refusing to commit transcript exports`
+
+`refresh-repo-export.sh` or `--commit-export` was used without `--i-understand-exports-may-contain-secrets`.
+
+**Fix:** Prefer not committing exports. Pass the flag only when you accept that the zip can contain secrets.
 
 ## Paxel upload
 
-### `Patch anchor not found for ...`
+### `Paxel upload.sh <version> changed; patch '<label>' no longer matches`
 
-Paxel's `upload.sh` has changed and no longer matches the expected text.
+The downloaded `upload.sh` does not contain that patch's anchor, and the edit is not already applied. Nothing was uploaded.
 
-**Fix:** This is a compatibility break. Open an issue on the [GitHub repo](https://github.com/buhlaustin/Cursor-Cloud-to-Paxel-Converter) with the Paxel upload script version/date. As a workaround, run manual conversion only and inspect whether a newer converter release is available.
+A version or sha256 mismatch alone is a warning. The upload stops only when an anchor is missing.
+
+**Fix:** Open an issue on the [GitHub repo](https://github.com/buhlaustin/Cursor-Cloud-to-Paxel-Converter) with the found version and the patch label. Do not point the uploader at a half-patched script.
 
 ### Docker not running
 

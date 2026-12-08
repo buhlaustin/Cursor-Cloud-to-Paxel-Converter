@@ -6,7 +6,7 @@ This guide walks you through exporting Cursor Cloud Agent transcripts and upload
 
 | Requirement | Notes |
 |-------------|-------|
-| **Python 3.8+** | Used by the converter and patch scripts |
+| **Python 3.9+** | Used by the converter and patch scripts (`str.removeprefix`) |
 | **bash** | Wrapper script and Paxel upload |
 | **curl** | Downloads Paxel's `upload.sh` |
 | **Docker** | Required by Paxel for session analysis |
@@ -24,10 +24,12 @@ Optional:
 ```bash
 git clone https://github.com/buhlaustin/Cursor-Cloud-to-Paxel-Converter.git
 cd Cursor-Cloud-to-Paxel-Converter
-chmod +x automate-bridge.sh paxel-upload-with-cloud-agents.sh
+git checkout v0.2.0
 ```
 
-No `pip install` step — the converter uses only the Python standard library.
+`v0.2.0` is the proposed release tag and is not created yet. Until it exists, check out the commit you have read. Read `automate-bridge.sh` and `paxel-upload-with-cloud-agents.sh` before running them. Do not pipe a remote script into a shell.
+
+No `pip install` step. The converter uses only the Python standard library.
 
 ## Step 1: Export and upload (automated)
 
@@ -75,9 +77,11 @@ The `--since` flag is passed through to Paxel's upload script (e.g. `2m`, `7d`, 
 
 1. Locates your transcript export directory
 2. Runs `convert-cloud-agent-transcripts-to-paxel.py` to build staging JSONL
-3. Downloads Paxel's latest `upload.sh` from `https://paxel.ycombinator.com/upload.sh`
-4. Patches it with `patch-paxel-for-cloud-agents.py`
-5. Sets `PAXEL_CLOUD_AGENT_CURSOR_DIR` and runs the patched upload from your project
+3. Downloads Paxel's `upload.sh` and compares its version and sha256 with `paxel-upstream.json`
+4. Patches a temp copy with `patch-paxel-for-cloud-agents.py` (stops before upload if an anchor is missing)
+5. Scans staging for redactions, then sets `PAXEL_CLOUD_AGENT_CURSOR_DIR` and runs the patched upload from your project
+
+Add `--dry-run` to stop after the scan and the patch. Nothing is uploaded.
 
 ### Environment variables
 
@@ -94,7 +98,7 @@ export PAXEL_CLOUD_AGENT_CURSOR_DIR=~/.paxel/cloud-agent-cursor-staging
 
 ## Step 3: Verify in Paxel
 
-After upload completes, open [Paxel](https://paxel.ycombinator.com) and confirm your Cloud Agent sessions appear alongside any local Cursor/Claude/Codex history for the same repository.
+After upload completes, open [Paxel](https://paxel.ycombinator.com) and confirm your Cloud Agent sessions appear for the same repository. When cloud sessions are staged, the patched uploader uses them and skips local desktop Cursor history in that run, so the cloud sessions replace your desktop Cursor sessions rather than appearing alongside them. Local Claude Code and Codex history is not affected by this skip.
 
 Sessions are tagged with `cloud_agent_name` in the JSONL metadata so you can distinguish Cloud Agent runs from desktop Cursor sessions.
 

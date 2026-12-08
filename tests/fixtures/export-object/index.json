@@ -1,0 +1,10 @@
+{
+  "agents": [
+    {
+      "bcId": "bc-fixture-session",
+      "name": "Add a hello command",
+      "status": "IDLE",
+      "createdAtMs": 1711929600000
+    }
+  ]
+}

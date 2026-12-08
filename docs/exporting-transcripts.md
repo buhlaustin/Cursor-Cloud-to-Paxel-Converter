@@ -72,7 +72,30 @@ Per-agent conversation export. The converter expects a `messages` array with rol
 }
 ```
 
-Transcript directories may be named `bc-<id>` or `<id>` (with or without the `bc-` prefix) — the converter checks both.
+Transcript directories may be named `bc-<id>` or `<id>` (with or without the `bc-` prefix). The converter checks `transcript.json` first, so this object layout stays the primary path.
+
+## Also accepted: JSONL
+
+Some on-disk exports are JSONL, one message object per line, often named `bc-<id>.jsonl`. User and assistant lines in that shape frequently have no timestamps; tool lines may carry `started_at_ms` / `completed_at_ms`. The converter accepts:
+
+- `bc-<id>.jsonl` files directly in the export directory
+- JSONL inside `bc-<id>/` (`transcript.jsonl` or another `*.jsonl`)
+- A `transcript.json` whose second line is another JSON value (`Extra data`), which is read as JSONL instead of failing
+
+If `index.json` is missing, the agent list is taken from those `bc-*` files and directories. Message objects use the same `role` / `text` / `tool_calls` / `tool_result` fields as the object layout. An assistant `content` array is read only when `text` is absent.
+
+## What `batch-fetch-details` wrote on 2026-12-08
+
+A live call with `includeTranscripts: true` wrote:
+
+```text
+/tmp/cursor/cloud-agent-transcripts/<utc-timestamp>-<suffix>/
+  index.json
+  bc-<id>/
+    transcript.json
+```
+
+`transcript.json` was a single JSON object `{"messages":[...]}`, not JSONL. `index.json` agents included `bcId`, `name`, `repoUrl`, `status`, and `createdAtMs` (milliseconds). Messages included `started_at_ms`. The converter prefers `started_at_ms` over `timestamp_ms` when both are present. The tool schema uses `bcIds` and `includeTranscripts`.
 
 ## Method 1: Cursor Cloud MCP (recommended)
 

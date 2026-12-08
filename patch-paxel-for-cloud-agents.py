@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import re
 import sys
 from pathlib import Path
 
@@ -152,16 +154,51 @@ run_docker_analysis() {""",
 ]
 
 
+# A unique substring of each replacement. Checked before the anchor so a second
+# run skips work even though the original anchor text is gone.
+MARKERS = [
+    "Cursor Cloud Agent: ${cloud_count} sessions imported from staging",
+    "codex_main_count + cursor_import_count",
+    "store_count + cursor_import_count",
+    "matched Cursor Cloud Agent staging; no Claude Code history here",
+    "find \"$PAXEL_CLOUD_AGENT_CURSOR_DIR\" -path '*/_cursor_*/*.jsonl' 2>/dev/null",
+    "_paxel_should_run_cursor_extraction() {",
+    "if _paxel_should_run_cursor_extraction; then",
+    '[ -z "${PAXEL_CLOUD_AGENT_CURSOR_DIR:-}" ] || [ ! -d "$PAXEL_CLOUD_AGENT_CURSOR_DIR" ]',
+]
+
+
+def script_version(text: str) -> str:
+    match = re.search(r'PAXEL_SCRIPT_VERSION="([^"]+)"', text)
+    if match:
+        return match.group(1)
+    return "unknown"
+
+
+def file_identity(path: Path) -> tuple[str, str]:
+    data = path.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    version = script_version(data.decode("utf-8", "replace"))
+    return version, digest
+
+
 def patch_upload_script(path: Path) -> list[str]:
     text = path.read_text(encoding="utf-8")
+    found_version = script_version(text)
     applied: list[str] = []
 
-    for label, old, new in PATCHES:
-        if old not in text:
-            raise ValueError(f"Patch anchor not found for {label}")
-        if new in text:
+    if len(MARKERS) != len(PATCHES):
+        raise RuntimeError("Patch markers and patches are out of sync")
+
+    for (label, old, new), marker in zip(PATCHES, MARKERS):
+        if marker in text:
             applied.append(f"skip (already applied): {label}")
             continue
+        if old not in text:
+            raise ValueError(
+                f"Paxel upload.sh {found_version} changed; patch '{label}' no longer matches. "
+                "Nothing was uploaded. Please open an issue."
+            )
         text = text.replace(old, new, 1)
         applied.append(label)
 
@@ -172,6 +209,11 @@ def patch_upload_script(path: Path) -> list[str]:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Patch Paxel upload.sh for Cursor Cloud Agent imports.")
     parser.add_argument("upload_script", help="Path to downloaded Paxel upload.sh")
+    parser.add_argument(
+        "--print-identity",
+        action="store_true",
+        help="Print '<version> <sha256>' and do not modify the file",
+    )
     return parser.parse_args(argv)
 
 
@@ -182,6 +224,11 @@ def main(argv: list[str] | None = None) -> int:
     if not upload_script.is_file():
         print(f"Upload script not found: {upload_script}", file=sys.stderr)
         return 1
+
+    if args.print_identity:
+        version, digest = file_identity(upload_script)
+        print(f"{version} {digest}")
+        return 0
 
     try:
         applied = patch_upload_script(upload_script)

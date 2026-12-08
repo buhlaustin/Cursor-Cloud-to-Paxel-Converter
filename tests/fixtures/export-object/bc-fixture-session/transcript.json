@@ -1,0 +1,76 @@
+{
+  "messages": [
+    {
+      "role": "user",
+      "text": "Please add a hello command.",
+      "started_at_ms": 1711929600000,
+      "completed_at_ms": 1711929600500,
+      "timestamp_ms": 1711929699999
+    },
+    {
+      "role": "assistant",
+      "text": "I'll inspect the command file.",
+      "thinking": "Start by reading the source.",
+      "started_at_ms": 1711929601000,
+      "completed_at_ms": 1711929601500,
+      "timestamp_ms": 1711929601111,
+      "tool_calls": [
+        {
+          "tool_name": "read_file",
+          "tool_args": {"target_file": "src/hello.py"},
+          "tool_call_id": "call_read_1"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "call_read_1",
+      "tool_name": "read_file",
+      "tool_result": {
+        "resultType": "readFileResult",
+        "value": {"contents": "def hello():\n    return \"hi\"\n"}
+      },
+      "started_at_ms": 1711929602000,
+      "completed_at_ms": 1711929602500
+    },
+    {
+      "role": "assistant",
+      "text": "Next I'll search and edit.",
+      "started_at_ms": 1711929603000,
+      "completed_at_ms": 1711929603500,
+      "tool_calls": [
+        {
+          "tool_name": "grep",
+          "tool_args": {"pattern": "hello", "path": "src"},
+          "tool_call_id": "call_grep_1"
+        },
+        {
+          "tool_name": "glob_file_search",
+          "tool_args": {"glob_pattern": "*.py", "target_directory": "src"},
+          "tool_call_id": "call_glob_1"
+        },
+        {
+          "tool_name": "run_terminal_cmd",
+          "tool_args": {"command": "python src/hello.py"},
+          "tool_call_id": "call_bash_1"
+        },
+        {
+          "tool_name": "edit_file",
+          "tool_args": {
+            "relativeWorkspacePath": "src/hello.py",
+            "old_string": "hi",
+            "new_string": "hello"
+          },
+          "tool_call_id": "call_edit_1"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "call_bash_1",
+      "tool_name": "run_terminal_cmd",
+      "tool_result": {"value": {"output": "hi\n"}},
+      "completed_at_ms": 1711929604000
+    }
+  ]
+}
