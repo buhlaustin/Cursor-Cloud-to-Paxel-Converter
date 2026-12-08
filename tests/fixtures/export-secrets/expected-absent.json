@@ -1,0 +1,37 @@
+{
+  "values": [
+    "sk-proj-FAKEprojkey0123456789abcdef",
+    "sk-FAKEopenaikey0123456789abcd",
+    "ghp_FAKEgithub0123456789abcdefghij",
+    "gho_FAKEgithub0123456789abcdefghij",
+    "ghu_FAKEgithub0123456789abcdefghij",
+    "ghs_FAKEmessage0123456789abcdefgh",
+    "github_pat_FAKEpat0123456789abcdefghij",
+    "AKIAIOSFODNN7EXAMPLE",
+    "ASIAIOSFODNN7EXAMPLE",
+    "xoxb-FAKE-slack-token-000000",
+    "AIzaFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF",
+    "sk_live_FAKEstripe0123456789",
+    "rk_live_FAKEstripe0123456789",
+    "eyJhbGciOiJub25lIn0.eyJzdWIiOiJmYWtlIn0.ZmFrZXNpZ25hdHVyZQ",
+    "FAKEBEARERTOKEN0123456789",
+    "FAKEenvsecretvalue123456",
+    "FAKEpassword",
+    "FAKEPRIVATEKEYMATERIAL",
+    "ghs_FAKEgithubremote0123456789abcd"
+  ],
+  "remote": "https://x-access-token:ghs_FAKEgithubremote0123456789abcd@github.com/example/widget.git",
+  "kinds": [
+    "openai_key",
+    "github_token",
+    "aws_access_key",
+    "slack_token",
+    "google_api_key",
+    "stripe_key",
+    "pem_private_key",
+    "jwt",
+    "bearer_token",
+    "env_assignment",
+    "url_credentials"
+  ]
+}

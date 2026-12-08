@@ -1,0 +1,34 @@
+{
+  "messages": [
+    {
+      "role": "user",
+      "text": "openai sk-proj-FAKEprojkey0123456789abcdef legacy sk-FAKEopenaikey0123456789abcd github ghp_FAKEgithub0123456789abcdefghij gho_FAKEgithub0123456789abcdefghij ghu_FAKEgithub0123456789abcdefghij ghs_FAKEmessage0123456789abcdefgh github_pat_FAKEpat0123456789abcdefghij url https://user:FAKEpassword@github.com/example/widget/blob",
+      "started_at_ms": 1711929600000
+    },
+    {
+      "role": "assistant",
+      "text": "stripe sk_live_FAKEstripe0123456789 and rk_live_FAKEstripe0123456789",
+      "thinking": "jwt eyJhbGciOiJub25lIn0.eyJzdWIiOiJmYWtlIn0.ZmFrZXNpZ25hdHVyZQ",
+      "started_at_ms": 1711929601000,
+      "tool_calls": [
+        {
+          "tool_name": "run_terminal_cmd",
+          "tool_args": {
+            "command": "export OPENAI_API_KEY=FAKEenvsecretvalue123456; curl -H 'Authorization: Bearer FAKEBEARERTOKEN0123456789' https://example.invalid"
+          },
+          "tool_call_id": "call_secret_1"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "call_secret_1",
+      "tool_result": {
+        "value": {
+          "contents": "aws AKIAIOSFODNN7EXAMPLE ASIAIOSFODNN7EXAMPLE slack xoxb-FAKE-slack-token-000000 google AIzaFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF\n-----BEGIN RSA PRIVATE KEY-----\nFAKEPRIVATEKEYMATERIAL\n-----END RSA PRIVATE KEY-----\n"
+        }
+      },
+      "started_at_ms": 1711929602000
+    }
+  ]
+}

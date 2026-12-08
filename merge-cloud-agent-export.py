@@ -11,6 +11,8 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from redact import scan_and_print
+
 DEFAULT_EXPORT_DIR = "cloud-agent-transcripts-export"
 MCP_EXPORT_ROOT = Path("/tmp/cursor/cloud-agent-transcripts")
 
@@ -60,19 +62,43 @@ def find_agent_dir(export_dir: Path, bc_id: str) -> Path | None:
     return None
 
 
-def copy_agent_export(source_dir: Path, dest_dir: Path, bc_id: str) -> Path:
+def copy_agent_export(
+    source_dir: Path,
+    dest_dir: Path,
+    bc_id: str,
+    *,
+    include_extra_files: bool = False,
+) -> Path:
     source_agent_dir = find_agent_dir(source_dir, bc_id)
     if source_agent_dir is None:
         raise FileNotFoundError(f"Missing agent directory for {bc_id} in {source_dir}")
 
-    transcript = source_agent_dir / "transcript.json"
-    if not transcript.is_file():
-        raise FileNotFoundError(f"Missing transcript for {bc_id}: {transcript}")
-
     dest_agent_dir = dest_dir / normalize_bc_id(bc_id)
     if dest_agent_dir.exists():
         shutil.rmtree(dest_agent_dir)
-    shutil.copytree(source_agent_dir, dest_agent_dir)
+
+    if include_extra_files:
+        transcript = source_agent_dir / "transcript.json"
+        if not transcript.is_file() and not any(source_agent_dir.glob("*.jsonl")):
+            raise FileNotFoundError(f"Missing transcript for {bc_id}: {transcript}")
+        shutil.copytree(source_agent_dir, dest_agent_dir)
+        return dest_agent_dir
+
+    dest_agent_dir.mkdir(parents=True, exist_ok=True)
+    copied_transcript = False
+    for name in ("transcript.json", "transcript.jsonl", "index.json"):
+        source_file = source_agent_dir / name
+        if source_file.is_file():
+            shutil.copy2(source_file, dest_agent_dir / name)
+            if name != "index.json":
+                copied_transcript = True
+    if not copied_transcript:
+        jsonl_files = sorted(source_agent_dir.glob("*.jsonl"))
+        if jsonl_files:
+            shutil.copy2(jsonl_files[0], dest_agent_dir / jsonl_files[0].name)
+            copied_transcript = True
+    if not copied_transcript:
+        raise FileNotFoundError(f"Missing transcript for {bc_id} in {source_agent_dir}")
     return dest_agent_dir
 
 
@@ -81,6 +107,7 @@ def merge_exports(
     dest_dir: Path,
     *,
     force: bool = False,
+    include_extra_files: bool = False,
 ) -> dict[str, Any]:
     source_dir = source_dir.resolve()
     dest_dir = dest_dir.resolve()
@@ -104,16 +131,20 @@ def merge_exports(
         if not bc_id:
             continue
         normalized = normalize_bc_id(str(bc_id))
+        existed = normalized in dest_by_id
 
-        if normalized in dest_by_id and not force:
+        if existed and not force:
             skipped.append(normalized)
             continue
 
-        copy_agent_export(source_dir, dest_dir, normalized)
+        copy_agent_export(
+            source_dir,
+            dest_dir,
+            normalized,
+            include_extra_files=include_extra_files,
+        )
         dest_by_id[normalized] = agent
-        if normalized in skipped:
-            skipped.remove(normalized)
-        if normalized in dest_agents and force:
+        if existed:
             updated.append(normalized)
         else:
             added.append(normalized)
@@ -148,6 +179,7 @@ def missing_bc_ids(dest_dir: Path, candidate_ids: list[str]) -> list[str]:
 
 def zip_export(export_dir: Path, zip_path: Path | None = None) -> Path:
     export_dir = export_dir.resolve()
+    scan_and_print(export_dir)
     if zip_path is None:
         zip_path = export_dir.with_suffix(".zip")
     else:
@@ -192,6 +224,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Only refresh <dest>.zip from the existing export directory",
     )
     parser.add_argument(
+        "--include-extra-files",
+        action="store_true",
+        help="Copy the whole agent directory (logs, diffs). Default copies transcript.json and index.json only",
+    )
+    parser.add_argument(
         "--list-missing",
         metavar="BC_ID",
         nargs="+",
@@ -231,7 +268,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     try:
-        result = merge_exports(source_dir, dest_dir, force=args.force)
+        result = merge_exports(
+            source_dir,
+            dest_dir,
+            force=args.force,
+            include_extra_files=args.include_extra_files,
+        )
     except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
         print(f"Merge failed: {exc}", file=sys.stderr)
         return 1

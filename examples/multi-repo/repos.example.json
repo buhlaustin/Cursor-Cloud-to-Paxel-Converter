@@ -1,0 +1,17 @@
+{
+  "clone_root": "<directory>",
+  "export_source": {
+    "remote": "https://github.com/<owner>/<repo>.git",
+    "branch": "<branch>",
+    "path": ""
+  },
+  "projects": [
+    {
+      "name": "<project>",
+      "remote": "https://github.com/<owner>/<repo>.git",
+      "path": "",
+      "since": "<since>",
+      "export_subpath": "exports/<project>/cloud-agent-transcripts-export"
+    }
+  ]
+}

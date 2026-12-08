@@ -27,6 +27,8 @@ Options:
   --zip             Refresh cloud-agent-transcripts-export.zip after merge or before upload
   --commit-export   Git commit the refreshed zip in the project repo
   --push-export     Push after --commit-export
+  --i-understand-exports-may-contain-secrets
+                    Required with --commit-export or --push-export
   --since DURATION  Paxel upload window (default: 2m)
   -h, --help        Show this help
 
@@ -51,6 +53,8 @@ if [ ! -d "$PROJECT_DIR" ]; then
 fi
 
 CONVERTER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=SCRIPTDIR/scripts/python-env.sh
+source "$CONVERTER_DIR/scripts/python-env.sh"
 EXPORT_DIR="${EXPORT_DIR:-$PROJECT_DIR/cloud-agent-transcripts-export}"
 SYNC_FROM="${MCP_EXPORT_DIR:-}"
 DO_SYNC=1
@@ -59,6 +63,7 @@ FORCE_SYNC=0
 MAKE_ZIP=0
 COMMIT_EXPORT=0
 PUSH_EXPORT=0
+UNDERSTAND_EXPORTS=0
 SINCE="2m"
 UPLOAD_ARGS=()
 
@@ -95,6 +100,10 @@ while [ "$#" -gt 0 ]; do
       MAKE_ZIP=1
       shift
       ;;
+    --i-understand-exports-may-contain-secrets)
+      UNDERSTAND_EXPORTS=1
+      shift
+      ;;
     --since)
       SINCE="$2"
       shift 2
@@ -115,15 +124,6 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-if command -v python3 >/dev/null 2>&1; then
-  PYTHON=python3
-elif command -v python >/dev/null 2>&1; then
-  PYTHON=python
-else
-  echo "python3 or python is required" >&2
-  exit 1
-fi
-
 MERGE_ARGS=()
 if [ -n "$SYNC_FROM" ]; then
   MERGE_ARGS+=(--source "$SYNC_FROM")
@@ -139,7 +139,7 @@ if [ "$DO_SYNC" -eq 1 ]; then
   echo "Syncing Cursor Cloud MCP export into project export..."
   echo "  source: ${SYNC_FROM:-<latest /tmp/cursor/cloud-agent-transcripts>}"
   echo "  dest:   $EXPORT_DIR"
-  if ! "$PYTHON" "$CONVERTER_DIR/merge-cloud-agent-export.py" \
+  if ! run_python "$CONVERTER_DIR/merge-cloud-agent-export.py" \
     --dest "$EXPORT_DIR" \
     "${MERGE_ARGS[@]}"; then
     if [ ! -f "$EXPORT_DIR/index.json" ]; then
@@ -152,13 +152,14 @@ fi
 
 if [ "$SYNC_ONLY" -eq 1 ]; then
   if [ "$MAKE_ZIP" -eq 1 ] && [ "$DO_SYNC" -eq 0 ]; then
-    "$PYTHON" "$CONVERTER_DIR/merge-cloud-agent-export.py" \
+    run_python "$CONVERTER_DIR/merge-cloud-agent-export.py" \
       --dest "$EXPORT_DIR" \
       --zip-only
   fi
   if [ "$COMMIT_EXPORT" -eq 1 ]; then
     COMMIT_ARGS=("$PROJECT_DIR")
     [ "$PUSH_EXPORT" -eq 1 ] && COMMIT_ARGS+=(--push)
+    [ "$UNDERSTAND_EXPORTS" -eq 1 ] && COMMIT_ARGS+=(--i-understand-exports-may-contain-secrets)
     "$CONVERTER_DIR/refresh-repo-export.sh" "${COMMIT_ARGS[@]}"
   fi
   exit 0
@@ -177,7 +178,7 @@ EOF
 fi
 
 if [ "$MAKE_ZIP" -eq 1 ] && [ "$DO_SYNC" -eq 0 ]; then
-  "$PYTHON" "$CONVERTER_DIR/merge-cloud-agent-export.py" \
+  run_python "$CONVERTER_DIR/merge-cloud-agent-export.py" \
     --dest "$EXPORT_DIR" \
     --zip-only
 fi
@@ -185,6 +186,7 @@ fi
 if [ "$COMMIT_EXPORT" -eq 1 ]; then
   COMMIT_ARGS=("$PROJECT_DIR")
   [ "$PUSH_EXPORT" -eq 1 ] && COMMIT_ARGS+=(--push)
+  [ "$UNDERSTAND_EXPORTS" -eq 1 ] && COMMIT_ARGS+=(--i-understand-exports-may-contain-secrets)
   "$CONVERTER_DIR/refresh-repo-export.sh" "${COMMIT_ARGS[@]}"
 fi
 

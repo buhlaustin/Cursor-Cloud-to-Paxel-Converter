@@ -1,220 +1,104 @@
 # Cursor Cloud to Paxel Converter
 
-Unofficial bridge that uploads **Cursor Cloud Agent** sessions to [Paxel by YC](https://paxel.ycombinator.com).
+Get your Cursor Cloud Agent sessions into [Paxel by YC](https://paxel.ycombinator.com). Paxel's official uploader only reads local transcripts, and it says it doesn't support hosted cloud agents yet.
 
-Paxel helps founders reflect on how they build by ingesting AI coding session transcripts. Its official `upload.sh` only reads **local** history — Claude (`~/.claude`), Codex (`~/.codex`), and desktop Cursor (`workspaceStorage`). **Cursor Cloud Agents** run in remote pods; their transcripts live in Cursor's cloud, not on your machine.
+## Proof it works
 
-This tool closes that gap:
+[Public Paxel report, 28 sessions, Nov 28, 2026](https://paxel.ycombinator.com/results/biiidmhd), built from Cursor Cloud sessions through this converter.
 
-1. **Exports** Cloud Agent transcripts (via Cursor MCP or manual export)
-2. **Converts** them to Paxel's Cursor JSONL format
-3. **Patches** Paxel's `upload.sh` to import the staging directory
-4. **Uploads** from your project directory
+This started as a problem I hit in July 2026 ([July report](https://paxel.ycombinator.com/results/v9ozyygc)).
+
+## Quickstart
+
+You need Python 3.9+ (`str.removeprefix`), bash, curl, and Docker. Paxel runs the analysis in Docker. Read the scripts before you run them. Do not pipe a remote script into a shell.
+
+```bash
+git clone https://github.com/buhlaustin/Cursor-Cloud-to-Paxel-Converter.git
+cd Cursor-Cloud-to-Paxel-Converter
+git checkout v0.2.0
+```
+
+`v0.2.0` is the release tag proposed for this cleanup. It is not created in the repository yet. Until that tag exists, check out the commit you have read, then run the scripts from that checkout.
+
+1. Export Cloud Agent transcripts for **your** repository. From a Cursor Agent, call `batch-fetch-details` with `includeTranscripts: true`, or assemble the export by hand. See [Exporting transcripts](docs/exporting-transcripts.md).
+2. Dry-run. This converts, scans for secrets, downloads the pinned Paxel uploader, and applies the patches. It does not upload.
+
+```bash
+./paxel-upload-with-cloud-agents.sh /path/to/your/project --dry-run --since 2m
+```
+
+3. Upload from that same project directory:
+
+```bash
+./paxel-upload-with-cloud-agents.sh /path/to/your/project --since 2m
+```
+
+From a Cursor Agent that can call the Cloud MCP tools, `./automate-bridge.sh /path/to/your/project --since 2m` merges the latest MCP export and then runs the same upload.
+
+For several repositories, copy [`examples/multi-repo/repos.example.json`](examples/multi-repo/repos.example.json), replace the placeholders, and run `examples/multi-repo/run.sh` with that file. The example config does not name any real repository.
+
+## Example output
+
+```text
+~/.paxel/cloud-agent-cursor-staging/
+  .paxel-bridge-staging
+  _metadata.json
+  manifest.json
+  _cursor_<project>_<hash>/
+    bc-<agent-id>.jsonl
+```
+
+```json
+{"type": "user", "message": {"role": "user", "content": "The key is [REDACTED:openai_key]"}, "timestamp": "2024-04-01T00:00:00Z", "_cursor_meta": {"composerId": "bc-example", "workspace": "/path/to/your/project", "git_remote": "https://github.com/<owner>/<repo>", "agent_type": "cursor", "cloud_agent_name": "Example session"}}
+```
+
+Git remotes are normalized to `https://host/owner/repo` with any URL userinfo removed.
+
+## Privacy and secrets
+
+Before anything is written into staging JSONL, the converter redacts text in user messages, assistant text, thinking, tool inputs, and tool results when it matches:
+
+| Kind | Examples |
+|------|----------|
+| `openai_key` | `sk-…`, `sk-proj-…` |
+| `github_token` | `ghp_`, `gho_`, `ghu_`, `ghs_`, `github_pat_` |
+| `aws_access_key` | `AKIA…`, `ASIA…` |
+| `slack_token` | `xoxb-`, `xoxa-`, `xoxp-`, `xoxr-`, `xoxs-` |
+| `google_api_key` | `AIza…` |
+| `stripe_key` | `sk_live_`, `rk_live_` |
+| `pem_private_key` | PEM `PRIVATE KEY` blocks |
+| `jwt` | `eyJ….….…` |
+| `bearer_token` | `Authorization: Bearer …` |
+| `env_assignment` | `KEY=`, `TOKEN=`, `PASSWORD=`, `SECRET=` assignments |
+| `url_credentials` | `https://user:pass@host` |
+
+Matches become `[REDACTED:<kind>]`. HTTPS git remotes also lose their userinfo, so a token in `https://user:token@host/org/repo.git` does not land in `_metadata.json` or `_cursor_meta.git_remote`.
+
+This is best-effort pattern matching. It does not catch every secret, password written out in prose, or private source code. Treat exports as sensitive.
+
+The upload wrapper scans the staging directory and prints counts by kind and file. It does not print secret values. If anything was redacted, or a raw pattern is still present, the upload stops until you pass `--yes` or set `PAXEL_BRIDGE_ASSUME_REDACTED=1`. `--dry-run` converts and scans, then stops.
+
+Do not commit transcript exports. `refresh-repo-export.sh` and `automate-bridge.sh --commit-export` / `--push-export` refuse to commit unless you pass `--i-understand-exports-may-contain-secrets`. They scan the export before zipping. By default, merging an MCP export copies only `transcript.json` (and `index.json`) per agent. `setup.log` and diff files stay out unless you pass `--include-extra-files`.
+
+Paxel sends transcript excerpts to LLM providers for scoring. Its [data-handling page](https://paxel.ycombinator.com/data-handling) says condensed transcript text goes to Anthropic Claude and OpenAI GPT (routed through a YC proxy, including Microsoft Foundry) and that excerpts are embedded via Google.
+
+## Limitations
+
+- **Unofficial.** Not endorsed by Cursor or Y Combinator. Paxel's `upload.sh` can change and break the patches.
+- **Pinned upstream.** Patches are checked against the version and sha256 in [`paxel-upstream.json`](paxel-upstream.json) (currently `0.3.102.4`). A different file prints a warning that names both versions, and the patches are still attempted. If any anchor is missing, the tool stops before upload and names the script version it found. There is no flag to upload past a broken patch.
+- **Local Cursor sessions are not collected when cloud staging has sessions.** The proven `collect_cursor_sessions` patch copies cloud JSONL and then returns. The prescan patch returns as soon as the staging directory exists. Desktop Cursor history is not added on that run. That is the behavior that produced the published reports. See [Architecture](docs/architecture.md).
+- **Redaction is not a guarantee.** See above.
+- **No incremental conversion.** Merge skips agents already in the export. Each upload re-converts the agents that are there.
 
 ## Documentation
 
 | Guide | Description |
 |-------|-------------|
 | [Getting started](docs/getting-started.md) | Install, export, and run your first upload |
-| [Exporting transcripts](docs/exporting-transcripts.md) | MCP workflow and manual export |
-| [Architecture](docs/architecture.md) | Pipeline, data flow, and Paxel patches |
+| [Exporting transcripts](docs/exporting-transcripts.md) | MCP workflow, object layout, and JSONL |
+| [Architecture](docs/architecture.md) | Pipeline, eight patches, and privacy |
 | [Reference](docs/reference.md) | CLI flags, env vars, formats, tool mapping |
 | [Troubleshooting](docs/troubleshooting.md) | Common errors and fixes |
-
-## How it works
-
-```mermaid
-flowchart LR
-    A[Cloud Agent transcripts] --> B[Converter]
-    B --> C[Staging JSONL]
-    D[Paxel upload.sh] --> E[Patcher]
-    E --> F[Patched upload]
-    C --> F
-    F --> G[Paxel by YC]
-```
-
-## One command (fresh machine, Git Bash)
-
-Clones this repo, **Novux-Games/VibeEngine** (export branch), **ABTBlog**, **ClassQuip**, and **CBBDynasty** under `~/code`, copies cloud transcript bundles into each project, then runs Paxel upload (cloud + local) for all three. You need **git**, **curl**, **python3**, **bash**, and GitHub access to any **private** remotes (VibeEngine, ClassQuip, CBB).
-
-```bash
-curl -fsSL "https://raw.githubusercontent.com/buhlaustin/Cursor-Cloud-to-Paxel-Converter/main/scripts/run-paxel-all-repos.sh" | bash
-```
-
-Override install root: `PAXEL_CODE_ROOT=/c/dev bash` (before curl, or export in the same shell if you save the script locally).
-
-## Quick start
-
-### Prerequisites
-
-- Python 3.8+, `curl`, `bash`
-- Docker (required by Paxel)
-- Cursor Cloud MCP access (for automated export) or a manual export — see [Exporting transcripts](docs/exporting-transcripts.md)
-
-### 1. Install
-
-```bash
-git clone https://github.com/buhlaustin/Cursor-Cloud-to-Paxel-Converter.git
-cd Cursor-Cloud-to-Paxel-Converter
-chmod +x automate-bridge.sh paxel-upload-with-cloud-agents.sh
-```
-
-### 2. Automate the bridge (recommended)
-
-From a **Cursor Agent** with Cloud MCP access:
-
-```bash
-# Optional: skip browser sign-in
-export YC_TOKEN="your-paxel-token"
-
-# 1) Agent calls list-cloud-agents + batch-fetch-details (include_transcripts: true)
-# 2) Then run one command:
-./automate-bridge.sh /path/to/your/project --since 2m
-```
-
-`automate-bridge.sh` auto-detects the latest MCP export under `/tmp/cursor/cloud-agent-transcripts`, merges it into `<project>/cloud-agent-transcripts-export`, converts to Paxel JSONL, patches `upload.sh`, and uploads.
-
-Useful flags:
-
-| Flag | Purpose |
-|------|---------|
-| `--sync-only` | Merge MCP export only (no Paxel upload) |
-| `--no-sync` | Skip MCP merge; use existing project export |
-| `--force-sync` | Re-fetch agents already in the export |
-| `--zip` | Refresh `cloud-agent-transcripts-export.zip` after merge |
-
-### 3. Manual export + upload
-
-If you already have an export at `<project>/cloud-agent-transcripts-export`:
-
-```text
-cloud-agent-transcripts-export/
-  index.json
-  bc-<agent-id>/
-    transcript.json
-```
-
-```bash
-./paxel-upload-with-cloud-agents.sh /path/to/your/project --since 2m
-```
-
-Full MCP export instructions: [Exporting transcripts](docs/exporting-transcripts.md).
-
-### 4. Keep the export zip updated in your repo (shell)
-
-For repos that track `cloud-agent-transcripts-export.zip` in git (e.g. Austin Buhl):
-
-```bash
-# One-time setup in Austin Buhl
-git clone https://github.com/buhlaustin/Austin-Buhl.git
-cd Austin-Buhl
-# place or unzip your export, then:
-
-# Refresh zip + commit (and optionally push)
-/path/to/Cursor-Cloud-to-Paxel-Converter/refresh-repo-export.sh "$PWD" --push
-
-# Upload to Paxel from the existing export (refreshes + commits zip automatically)
-/path/to/Cursor-Cloud-to-Paxel-Converter/automate-bridge.sh "$PWD" \
-  --no-sync --since 2m --commit-export --push-export
-```
-
-After a Cursor Agent pulls new MCP transcripts, re-run with sync enabled to merge new agents, refresh the zip, and commit:
-
-```bash
-./automate-bridge.sh /path/to/Austin-Buhl --zip --commit-export --push-export
-```
-
-## Suggested Cursor prompts
-
-Copy these into a **Cursor Agent** (desktop or cloud) when you want the agent to handle export and upload for you. Replace placeholders like `<your-project>` with your paths.
-
-### One-command bridge (recommended)
-
-```text
-Automate the Cursor Cloud → Paxel bridge for my project.
-
-Converter repo: <path-to-Cursor-Cloud-to-Paxel-Converter>
-Project: <your-project>   (absolute path, must be a git repo)
-
-Please:
-1. Clone the converter repo if needed and chmod +x automate-bridge.sh.
-2. Call list-cloud-agents for this repository (paginate; prefer did_make_code_changes: true).
-3. Call batch-fetch-details with include_transcripts: true for all relevant bc_ids (max 50 per call).
-4. Run ./automate-bridge.sh <your-project> --since 2m --zip from the converter repo.
-5. Report how many agents were merged and whether the Paxel upload succeeded.
-```
-
-### Incremental update
-
-```text
-Update my Paxel cloud-agent export with new Cursor Cloud Agent sessions.
-
-Project: <your-project>
-Converter repo: <path-to-Cursor-Cloud-to-Paxel-Converter>
-
-Please:
-1. Read <your-project>/cloud-agent-transcripts-export/index.json for existing bc_ids.
-2. Call list-cloud-agents and find agents not yet exported.
-3. Call batch-fetch-details with include_transcripts: true for only the new bc_ids.
-4. Run ./automate-bridge.sh <your-project> --since 2m --zip (incremental merge is automatic).
-5. Summarize which new agents were added and whether the upload succeeded.
-```
-
-> **Tip:** `merge-cloud-agent-export.py` skips agents already in the export. The converter re-processes every agent on each upload — merging new sessions into the existing export is the simplest way to keep history.
-
-## Manual conversion
-
-Convert without uploading:
-
-```bash
-python3 convert-cloud-agent-transcripts-to-paxel.py \
-  --export-dir cloud-agent-transcripts-export \
-  --workspace /path/to/your/project \
-  --output-dir ~/.paxel/cloud-agent-cursor-staging
-```
-
-See [Reference](docs/reference.md) for all CLI options and environment variables.
-
-## Environment variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `EXPORT_DIR` | `<project>/cloud-agent-transcripts-export` | Transcript export directory |
-| `PAXEL_CLOUD_AGENT_CURSOR_DIR` | `~/.paxel/cloud-agent-cursor-staging` | Staging output directory |
-| `YC_TOKEN` | *(unset)* | Paxel API token (optional) |
-
-## Tool name mapping
-
-Cloud Agent tool names are normalized to Paxel's Cursor names:
-
-| Cloud Agent | Paxel |
-|-------------|-------|
-| `run_terminal_cmd`, `Shell` | `Bash` |
-| `read`, `read_file`, `Read` | `Read` |
-| `write`, `StrReplace`, `Edit` | `Edit` |
-| `grep`, `Grep` | `Grep` |
-| `glob_file_search`, `Glob` | `Glob` |
-| `Task` | `Task` |
-
-Full mapping table: [Reference](docs/reference.md#tool-name-mapping).
-
-## Files
-
-| File | Purpose |
-|------|---------|
-| `automate-bridge.sh` | **One-command** MCP sync + convert + Paxel upload |
-| `refresh-repo-export.sh` | Refresh export zip in a project repo and git commit it |
-| `merge-cloud-agent-export.py` | Incremental merge of MCP batch-fetch into project export |
-| `convert-cloud-agent-transcripts-to-paxel.py` | Cloud transcript → Paxel JSONL converter |
-| `patch-paxel-for-cloud-agents.py` | Patches downloaded Paxel `upload.sh` |
-| `paxel-upload-with-cloud-agents.sh` | Convert + patch + upload (no MCP sync) |
-| `docs/` | Detailed guides |
-
-## Limitations
-
-- **Unofficial** — not endorsed by Cursor or YC; Paxel's `upload.sh` may change
-- **No incremental sync** — each upload re-converts all agents in the export (merge is incremental; conversion is not)
-- **Patch fragility** — eight in-place edits to Paxel's script; see [Architecture](docs/architecture.md)
 
 ## License
 
